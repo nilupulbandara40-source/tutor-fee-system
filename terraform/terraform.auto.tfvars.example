@@ -1,0 +1,5 @@
+{
+  "db_password": "REPLACE_WITH_DATABASE_PASSWORD",
+  "jwt_secret": "REPLACE_WITH_SECURE_JWT_SECRET",
+  "admin_password": "REPLACE_WITH_ADMIN_PASSWORD"
+}
