@@ -1,10 +1,12 @@
 pipeline {
-  agent { label 'rootless-docker' }
+  agent {
+    label 'rootless-docker'
+  }
 
   environment {
-    DOCKERHUB_USER = 'nilupulbandara40'
     BACKEND_IMAGE = 'nilupulbandara40/tutor-fee-system-backend'
     FRONTEND_IMAGE = 'nilupulbandara40/tutor-fee-system-frontend'
+    TF_STATE_DIR = '/var/jenkins_home/tutor-fee-terraform'
   }
 
   stages {
@@ -36,19 +38,37 @@ pipeline {
         )]) {
           sh '''
             echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+
             docker push $BACKEND_IMAGE:$BUILD_NUMBER
             docker push $BACKEND_IMAGE:latest
             docker push $FRONTEND_IMAGE:$BUILD_NUMBER
             docker push $FRONTEND_IMAGE:latest
+
             docker logout
           '''
         }
       }
     }
 
-    stage('Deploy') {
+    stage('Deploy with Terraform') {
       steps {
-        echo 'Images pushed successfully. Deployment will be configured separately.'
+        sh '''
+          set -eu
+
+          cp "$TF_STATE_DIR/terraform.tfstate" terraform/terraform.tfstate
+          cp "$TF_STATE_DIR/terraform.auto.tfvars.json" terraform/terraform.auto.tfvars.json
+
+          chmod 600 terraform/terraform.auto.tfvars.json
+
+          cd terraform
+
+          trap 'if [ -f terraform.tfstate ]; then cp terraform.tfstate "$TF_STATE_DIR/terraform.tfstate"; chmod 600 "$TF_STATE_DIR/terraform.tfstate"; fi; rm -f terraform.auto.tfvars.json' EXIT
+
+          terraform init -input=false
+
+          terraform apply -input=false -auto-approve \
+            -var="image_tag=$BUILD_NUMBER"
+        '''
       }
     }
   }
