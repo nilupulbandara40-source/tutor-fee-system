@@ -19,7 +19,7 @@ pipeline {
     FRONTEND_IMAGE = 'nilupulbandara40/tutor-fee-system-frontend'
 
     // Change these two if your subscription does not allow them
-    TF_VAR_location = 'southeastasia'
+    TF_VAR_location = 'eastasia'
     TF_VAR_vm_size  = 'Standard_B2ats_v2'
 
     TF_IN_AUTOMATION = 'true'
