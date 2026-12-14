@@ -43,7 +43,7 @@ export default function Login({ onSuccess }) {
             Register students, record monthly tuition fees and issue payment confirmations from one place.
           </p>
         </div>
-        <p className="text-sm text-chalk/50 hidden md:block">DevOps Engineering · Group 93</p>
+        <p className="text-sm text-chalk/50 hidden md:block">DevOps Engineering · Group 93 · Live on Azure</p>
       </section>
 
       {/* Form panel */}
