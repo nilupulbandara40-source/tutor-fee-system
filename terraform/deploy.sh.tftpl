@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs on the Azure VM (as root) through Azure Run Command.
+# DB_PASSWORD, JWT_SECRET, ADMIN_PASSWORD arrive as protected parameters.
+set -euo pipefail
+
+: "$${DB_PASSWORD:?missing}" "$${JWT_SECRET:?missing}" "$${ADMIN_PASSWORD:?missing}"
+
+if ! docker compose version >/dev/null 2>&1; then
+  cloud-init status --wait || true
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=600 update
+  apt-get -o DPkg::Lock::Timeout=600 install -y docker.io docker-compose-v2
+  systemctl enable --now docker
+fi
+
+mkdir -p /opt/tutor-fee
+cd /opt/tutor-fee
+echo '${compose_b64}' | base64 -d > compose.yml
+
+umask 077
+cat > .env <<ENV
+BACKEND_IMAGE=${backend_image}:${image_tag}
+FRONTEND_IMAGE=${frontend_image}:${image_tag}
+APP_VERSION=${image_tag}
+DB_PASSWORD='$DB_PASSWORD'
+JWT_SECRET='$JWT_SECRET'
+ADMIN_PASSWORD='$ADMIN_PASSWORD'
+ENV
+
+docker compose pull
+docker compose up -d --remove-orphans --wait --wait-timeout 300 || {
+  docker compose logs --tail=50
+  exit 1
+}
+docker image prune -af

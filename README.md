@@ -65,23 +65,9 @@ IMPORTANT: Do not use `docker compose down -v` unless you intend to delete datab
 
 ## 3. Jenkins CI/CD Pipeline
 
-The Jenkinsfile defines these stages:
+Stages: Checkout → Test → Build Images → Push to Docker Hub → Deploy to Azure (Terraform) → Verify Deployment.
 
-1. Checkout source code from GitHub.
-2. Build backend and frontend Docker images.
-3. Tag images using the Jenkins build number.
-4. Login to Docker Hub using Jenkins credentials.
-5. Push images to Docker Hub.
-6. Deploy images using Terraform.
-
-Jenkins job configuration:
-
-- Repository: https://github.com/nilupulbandara40-source/tutor-fee-system.git
-- Branch: main
-- Script Path: Jenkinsfile
-- Credential ID: dockerhub-credentials
-
-Run the pipeline using Build Now and inspect Console Output.
+The pipeline polls GitHub every 2 minutes. Setup (Azure, credentials, Jenkins): see [AZURE-DEPLOY.md](AZURE-DEPLOY.md).
 
 ## 4. Docker Hub Images
 
@@ -93,40 +79,12 @@ Frontend image:
 
 `nilupulbandara40/tutor-fee-system-frontend`
 
-Images are tagged using the Jenkins build number and latest.
+Images are tagged `BUILD_NUMBER-gitsha` and `latest`.
 
 ## 5. Terraform Deployment
 
-Go to the Terraform directory:
-
-    cd terraform
-
-Create a local variables file:
-
-    cp terraform.auto.tfvars.example terraform.auto.tfvars.json
-
-Edit the file and provide secure values for:
-
-- db_password
-- jwt_secret
-- admin_password
-
-Initialize Terraform:
-
-    terraform init
-
-Format and validate:
-
-    terraform fmt
-    terraform validate
-
-Deploy using an image tag that exists in Docker Hub:
-
-    terraform apply -var="image_tag=BUILD_NUMBER"
-
-Replace BUILD_NUMBER with the actual Jenkins build number.
-
-Terraform deployment requires the PostgreSQL container and Docker network configured by this project to be available.
+`terraform/` creates an Azure resource group, network, Linux VM and deploys the Docker Hub images to it.
+State is stored in Azure Storage. Jenkins runs it; see [AZURE-DEPLOY.md](AZURE-DEPLOY.md).
 
 ## 6. Application Testing
 
@@ -147,7 +105,7 @@ Verify that saved data remains available after restarting application containers
 - Never commit real Terraform variable files.
 - Keep Jenkins credentials inside Jenkins Credentials.
 - Use strong, unique passwords.
-- Use `terraform.auto.tfvars.example` as a template only.
+- Azure and application secrets are stored only in Jenkins Credentials.
 
 ## 8. Useful Commands
 

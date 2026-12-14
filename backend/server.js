@@ -112,6 +112,8 @@ async function initializeDatabase() {
     console.log('PostgreSQL database initialized');
     return true;
   } catch (error) {
+    // In deployed environments never fall back to memory: data would be lost silently.
+    if (process.env.REQUIRE_DB === 'true') throw error;
     usingInMemoryStore = true;
     console.warn('Database not available, using in-memory fallback store:', error.message);
     await ensureAdminUser();
@@ -276,7 +278,7 @@ async function createPaymentRecord(payload) {
   };
 }
 
-app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: usingInMemoryStore ? 'memory' : 'database' }));
+app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: usingInMemoryStore ? 'memory' : 'database', version: process.env.APP_VERSION || 'dev' }));
 
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
@@ -363,7 +365,10 @@ async function init() {
 }
 
 if (require.main === module) {
-  init();
+  init().catch((error) => {
+    console.error('Startup failed:', error.message);
+    process.exit(1); // Docker restarts the container and retries
+  });
 }
 
 module.exports = app;

@@ -20,6 +20,7 @@
       context: ./backend
     restart: unless-stopped
     environment:
+      REQUIRE_DB: "true"
       DB_HOST: db
       DB_PORT: 5432
       DB_USER: ${POSTGRES_USER:-postgres}
@@ -37,8 +38,6 @@
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_API_URL: http://localhost:5000
     restart: unless-stopped
     ports:
       - "3000:80"

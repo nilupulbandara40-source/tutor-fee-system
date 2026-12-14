@@ -8,3 +8,4 @@ dist
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+app_url.txt
