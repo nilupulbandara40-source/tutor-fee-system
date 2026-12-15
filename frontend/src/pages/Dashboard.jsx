@@ -169,6 +169,27 @@ export default function Dashboard({ token, onLogout }) {
     }
   };
 
+  const handleSetMonthlyFee = async (student) => {
+    const fee = window.prompt(`Set monthly fee for ${student.name} (LKR):`);
+    if (fee === null) return;
+
+    try {
+      const res = await fetch(`${API}/api/students/${student.id}/fee`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ monthlyFee: Number(fee) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Monthly fee could not be updated.');
+      await fetchDashboardData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center text-ink">Loading dashboard...</div>;
   }
@@ -319,6 +340,7 @@ export default function Dashboard({ token, onLogout }) {
                       <th className="p-4">Fees</th>
                       <th className="p-4">Paid</th>
                       <th className="p-4">Status</th>
+                      <th className="p-4">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -332,9 +354,16 @@ export default function Dashboard({ token, onLogout }) {
                         <td className="p-4 text-ink/70">LKR {Number(student.monthlyFee).toLocaleString()}</td>
                         <td className="p-4 text-ink/70">LKR {Number(student.totalPaid).toLocaleString()}</td>
                         <td className="p-4">
-                          <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${student.status === 'Paid' ? 'bg-emerald-100 text-emerald-700' : student.status === 'Partial' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+                          <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${student.status === 'Paid' ? 'bg-emerald-100 text-emerald-700' : student.status === 'Partial' || student.status === 'Pending' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
                             {student.status}
                           </span>
+                        </td>
+                        <td className="p-4">
+                          {student.monthlyFee <= 0 && (
+                            <button className="text-sm font-semibold text-board underline" onClick={() => handleSetMonthlyFee(student)}>
+                              Assign fee
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

@@ -3,24 +3,39 @@ import { useState } from 'react';
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:5000';
 
 export default function Login({ onSuccess }) {
+  const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [className, setClassName] = useState('');
+  const [contact, setContact] = useState('');
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setMessage('');
     setLoading(true);
     try {
-      const res = await fetch(`${API}/api/auth/login`, {
+      const registering = mode === 'register';
+      const res = await fetch(`${API}/api/auth/${registering ? 'register' : 'login'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(registering
+          ? { username, password, name, className, contact }
+          : { username, password }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
-      onSuccess(data.token);
+      if (!res.ok) throw new Error(data.message || 'Request could not be completed.');
+      if (registering) {
+        setMessage(data.message);
+        setMode('login');
+        setPassword('');
+      } else {
+        onSuccess(data);
+      }
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message);
     } finally {
@@ -50,14 +65,44 @@ export default function Login({ onSuccess }) {
       <section className="flex items-center justify-center p-8">
         <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-5">
           <div>
-            <h2 className="font-display font-extrabold text-3xl">Sign in</h2>
-            <p className="text-ink/65 mt-1">Use your tutor or admin account.</p>
+            <h2 className="font-display font-extrabold text-3xl">{mode === 'login' ? 'Sign in' : 'Create student account'}</h2>
+            <p className="text-ink/65 mt-1">
+              {mode === 'login' ? 'Use your tutor, admin, or student account.' : 'Register to view your student fee account.'}
+            </p>
           </div>
+
+          {message && (
+            <div role="status" className="rounded-md bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-2 text-sm">
+              {message}
+            </div>
+          )}
 
           {error && (
             <div role="alert" className="rounded-md bg-red-50 border border-red-300 text-red-800 px-3 py-2 text-sm">
               {error}
             </div>
+          )}
+
+          {mode === 'register' && (
+            <>
+              <label className="block">
+                <span className="text-sm font-medium">Student name</span>
+                <input className={input + ' mt-1'} value={name} autoComplete="name"
+                  onChange={(e) => setName(e.target.value)} required />
+              </label>
+
+              <label className="block">
+                <span className="text-sm font-medium">Class</span>
+                <input className={input + ' mt-1'} value={className} placeholder="Grade 10"
+                  onChange={(e) => setClassName(e.target.value)} required />
+              </label>
+
+              <label className="block">
+                <span className="text-sm font-medium">Contact (optional)</span>
+                <input className={input + ' mt-1'} value={contact} autoComplete="tel"
+                  onChange={(e) => setContact(e.target.value)} />
+              </label>
+            </>
           )}
 
           <label className="block">
@@ -68,14 +113,24 @@ export default function Login({ onSuccess }) {
 
           <label className="block">
             <span className="text-sm font-medium">Password</span>
-            <input className={input + ' mt-1'} type="password" value={password} autoComplete="current-password"
+            <input className={input + ' mt-1'} type="password" value={password}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              minLength={mode === 'register' ? 8 : undefined}
               onChange={(e) => setPassword(e.target.value)} required />
           </label>
 
           <button disabled={loading}
             className="w-full rounded-md bg-board text-chalk font-semibold py-3 hover:bg-ink disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-gold focus:ring-offset-2">
-            {loading ? 'Signing in…' : 'Sign in'}
+            {loading ? (mode === 'login' ? 'Signing in…' : 'Creating account…') : (mode === 'login' ? 'Sign in' : 'Create account')}
           </button>
+
+          <p className="text-center text-sm text-ink/65">
+            {mode === 'login' ? 'New student?' : 'Already have an account?'}{' '}
+            <button type="button" className="font-semibold text-board underline"
+              onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setMessage(''); }}>
+              {mode === 'login' ? 'Create account' : 'Sign in'}
+            </button>
+          </p>
         </form>
       </section>
     </main>

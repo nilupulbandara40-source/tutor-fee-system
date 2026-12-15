@@ -30,7 +30,17 @@ function auth(req, res, next) {
   catch { res.status(401).json({ message: 'Session expired. Please sign in again.' }); }
 }
 
+function adminAuth(req, res, next) {
+  auth(req, res, () => {
+    if (req.user.role && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Administrator access is required.' });
+    }
+    next();
+  });
+}
+
 function getStudentStatus(student) {
+  if (student.monthlyFee <= 0) return 'Pending';
   if (student.totalPaid >= student.monthlyFee) return 'Paid';
   if (student.totalPaid > 0) return 'Partial';
   return 'Due';
@@ -40,7 +50,7 @@ async function ensureAdminUser() {
   const username = process.env.ADMIN_USERNAME || 'admin';
   const password = process.env.ADMIN_PASSWORD || 'admin123';
   const hash = await bcrypt.hash(password, 10);
-  inMemoryUsers.set(username, { id: 1, username, password_hash: hash });
+  inMemoryUsers.set(username, { id: 1, username, password_hash: hash, role: 'admin' });
 }
 
 async function initializeDatabase() {
@@ -50,6 +60,7 @@ async function initializeDatabase() {
       id SERIAL PRIMARY KEY,
       username VARCHAR(50) UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
+      role VARCHAR(20) NOT NULL DEFAULT 'admin',
       created_at TIMESTAMP DEFAULT NOW())`);
 
     await pool.query(`CREATE TABLE IF NOT EXISTS students (
@@ -60,6 +71,9 @@ async function initializeDatabase() {
       total_paid INTEGER NOT NULL DEFAULT 0,
       contact VARCHAR(50),
       created_at TIMESTAMP DEFAULT NOW())`);
+
+    await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'admin'");
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id INTEGER REFERENCES students(id) ON DELETE CASCADE');
 
     await pool.query(`CREATE TABLE IF NOT EXISTS payments (
       id SERIAL PRIMARY KEY,
@@ -75,7 +89,7 @@ async function initializeDatabase() {
     const userCheck = await pool.query('SELECT * FROM users WHERE username = $1', [adminUser]);
     if (!userCheck.rows.length) {
       const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD || 'admin123', 10);
-      await pool.query('INSERT INTO users (username, password_hash) VALUES ($1, $2)', [adminUser, hash]);
+      await pool.query('INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3)', [adminUser, hash, 'admin']);
       console.log('Default admin user created in PostgreSQL');
     }
 
@@ -140,7 +154,88 @@ async function loginUser(username, password) {
   return {
     id: user.id,
     username: user.username,
+    role: user.role || 'admin',
+    studentId: user.student_id || null,
   };
+}
+
+async function registerStudent(payload) {
+  const { username, password, name, className, contact = '' } = payload || {};
+  if ([username, password, name, className].some((value) => typeof value !== 'string' || !value.trim())) {
+    throw new Error('Name, class, username, and password are required.');
+  }
+  if (typeof contact !== 'string' || contact.length > 50 || name.trim().length > 100 || className.trim().length > 50) {
+    throw new Error('Student details are too long or invalid.');
+  }
+  if (username.trim().length < 3 || username.trim().length > 50) {
+    throw new Error('Username must be between 3 and 50 characters.');
+  }
+  if (password.length < 8) {
+    throw new Error('Password must be at least 8 characters.');
+  }
+
+  const normalizedUsername = username.trim();
+  if (usingInMemoryStore) {
+    if (inMemoryUsers.has(normalizedUsername)) {
+      const error = new Error('That username is already taken.');
+      error.status = 409;
+      throw error;
+    }
+    const student = {
+      id: inMemoryStudents.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+      name: name.trim(),
+      className: className.trim(),
+      monthlyFee: 0,
+      totalPaid: 0,
+      contact: contact.trim(),
+    };
+    const user = {
+      id: inMemoryUsers.size + 1,
+      username: normalizedUsername,
+      password_hash: await bcrypt.hash(password, 10),
+      role: 'student',
+      student_id: student.id,
+    };
+    inMemoryStudents.push(student);
+    inMemoryUsers.set(normalizedUsername, user);
+    return { id: user.id, username: user.username, role: user.role, studentId: student.id };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const duplicate = await client.query('SELECT id FROM users WHERE username = $1', [normalizedUsername]);
+    if (duplicate.rows.length) {
+      const error = new Error('That username is already taken.');
+      error.status = 409;
+      throw error;
+    }
+    const studentResult = await client.query(
+      'INSERT INTO students (name, class_name, monthly_fee, total_paid, contact) VALUES ($1, $2, 0, 0, $3) RETURNING id',
+      [name.trim(), className.trim(), contact.trim()]
+    );
+    const hash = await bcrypt.hash(password, 10);
+    const userResult = await client.query(
+      'INSERT INTO users (username, password_hash, role, student_id) VALUES ($1, $2, $3, $4) RETURNING id',
+      [normalizedUsername, hash, 'student', studentResult.rows[0].id]
+    );
+    await client.query('COMMIT');
+    return {
+      id: userResult.rows[0].id,
+      username: normalizedUsername,
+      role: 'student',
+      studentId: studentResult.rows[0].id,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') {
+      error.status = 409;
+      error.message = 'That username is already taken.';
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 async function getStudentsFromStore() {
@@ -291,8 +386,8 @@ app.post('/api/auth/login', async (req, res) => {
     if (!user) {
       return res.status(401).json({ message: 'Username or password is incorrect.' });
     }
-    const token = jwt.sign({ id: user.id, username: user.username }, SECRET, { expiresIn: '8h' });
-    res.json({ token, user: { id: user.id, username: user.username } });
+    const token = jwt.sign(user, SECRET, { expiresIn: '8h' });
+    res.json({ token, user });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error. Try again shortly.' });
@@ -301,7 +396,62 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', auth, (req, res) => res.json({ user: req.user }));
 
-app.get('/api/students', auth, async (_req, res) => {
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const user = await registerStudent(req.body);
+    res.status(201).json({ message: 'Account created. Your tutor will assign your monthly fee.', user });
+  } catch (error) {
+    res.status(error.status || 400).json({ message: error.message || 'Account could not be created.' });
+  }
+});
+
+app.get('/api/student/me', auth, async (req, res) => {
+  if (req.user.role !== 'student' || !req.user.studentId) {
+    return res.status(403).json({ message: 'Student access is required.' });
+  }
+  try {
+    let student;
+    let payments;
+    if (usingInMemoryStore) {
+      student = inMemoryStudents.find((item) => item.id === Number(req.user.studentId));
+      payments = inMemoryPayments
+        .filter((payment) => payment.studentId === Number(req.user.studentId))
+        .map((payment) => ({
+          id: payment.id,
+          amount: payment.amount,
+          paymentMethod: payment.paymentMethod,
+          paymentDate: payment.paymentDate,
+          notes: payment.notes || '',
+        }));
+    } else {
+      const studentResult = await pool.query('SELECT * FROM students WHERE id = $1', [req.user.studentId]);
+      student = studentResult.rows[0] && {
+        id: studentResult.rows[0].id,
+        name: studentResult.rows[0].name,
+        className: studentResult.rows[0].class_name,
+        monthlyFee: Number(studentResult.rows[0].monthly_fee),
+        totalPaid: Number(studentResult.rows[0].total_paid),
+        contact: studentResult.rows[0].contact,
+      };
+      const paymentResult = await pool.query(
+        'SELECT id, amount, payment_method AS "paymentMethod", payment_date AS "paymentDate", notes FROM payments WHERE student_id = $1 ORDER BY id DESC',
+        [req.user.studentId]
+      );
+      payments = paymentResult.rows.map((payment) => ({
+        ...payment,
+        amount: Number(payment.amount),
+        notes: payment.notes || '',
+      }));
+    }
+    if (!student) return res.status(404).json({ message: 'Student account was not found.' });
+    res.json({ student: { ...student, status: getStudentStatus(student) }, payments });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: 'Could not load student account.' });
+  }
+});
+
+app.get('/api/students', adminAuth, async (_req, res) => {
   try {
     const students = await getStudentsFromStore();
     res.json({ students });
@@ -311,7 +461,7 @@ app.get('/api/students', auth, async (_req, res) => {
   }
 });
 
-app.post('/api/students', auth, async (req, res) => {
+app.post('/api/students', adminAuth, async (req, res) => {
   try {
     const student = await createStudentRecord(req.body || {});
     res.status(201).json({ student });
@@ -320,7 +470,42 @@ app.post('/api/students', auth, async (req, res) => {
   }
 });
 
-app.get('/api/summary', auth, async (_req, res) => {
+app.patch('/api/students/:id/fee', adminAuth, async (req, res) => {
+  const monthlyFee = Number(req.body && req.body.monthlyFee);
+  if (!Number.isInteger(monthlyFee) || monthlyFee <= 0) {
+    return res.status(400).json({ message: 'Monthly fee must be a positive whole number.' });
+  }
+  try {
+    if (usingInMemoryStore) {
+      const student = inMemoryStudents.find((item) => item.id === Number(req.params.id));
+      if (!student) return res.status(404).json({ message: 'Student not found.' });
+      student.monthlyFee = monthlyFee;
+      return res.json({ student: { ...student, status: getStudentStatus(student) } });
+    }
+    const { rows } = await pool.query(
+      'UPDATE students SET monthly_fee = $1 WHERE id = $2 RETURNING *',
+      [monthlyFee, Number(req.params.id)]
+    );
+    if (!rows[0]) return res.status(404).json({ message: 'Student not found.' });
+    const student = rows[0];
+    res.json({
+      student: {
+        id: student.id,
+        name: student.name,
+        className: student.class_name,
+        monthlyFee: Number(student.monthly_fee),
+        totalPaid: Number(student.total_paid),
+        contact: student.contact,
+        status: getStudentStatus({ monthlyFee: Number(student.monthly_fee), totalPaid: Number(student.total_paid) }),
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: 'Could not update monthly fee.' });
+  }
+});
+
+app.get('/api/summary', adminAuth, async (_req, res) => {
   try {
     const students = await getStudentsFromStore();
     const totalFees = students.reduce((sum, student) => sum + Number(student.monthlyFee), 0);
@@ -340,7 +525,7 @@ app.get('/api/summary', auth, async (_req, res) => {
   }
 });
 
-app.get('/api/payments', auth, async (_req, res) => {
+app.get('/api/payments', adminAuth, async (_req, res) => {
   try {
     const payments = await getPaymentsFromStore();
     res.json({ payments });
@@ -350,7 +535,7 @@ app.get('/api/payments', auth, async (_req, res) => {
   }
 });
 
-app.post('/api/payments', auth, async (req, res) => {
+app.post('/api/payments', adminAuth, async (req, res) => {
   try {
     const payment = await createPaymentRecord(req.body || {});
     res.status(201).json({ payment });
