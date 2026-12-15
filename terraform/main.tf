@@ -119,7 +119,7 @@ resource "azurerm_linux_virtual_machine" "app" {
 
 # Re-runs on the VM whenever the image tag (or a secret) changes
 resource "azurerm_virtual_machine_run_command" "deploy" {
-  name               = "deploy-app"
+    name               = "deploy-${var.image_tag}"
   location           = azurerm_resource_group.app.location
   virtual_machine_id = azurerm_linux_virtual_machine.app.id
 
